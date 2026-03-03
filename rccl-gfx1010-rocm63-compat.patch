@@ -1,0 +1,63 @@
+From: Hernan Sebastian Abeldaño <explotacionesalfa@gmail.com>
+Date: 2026-03-03
+Subject: [PATCH] Add ROCm <6.4 compatibility stub for hipStreamBatchMemOpParams
+
+hipStreamBatchMemOp and related types were added in ROCm 6.4.
+RCCL's ce_coll.cc (Copy Engine collectives for NVLink/NVLS) references
+these types, but CE collectives are never used on consumer PCIe GPUs
+(gfx1010 has no NVLink/NVLS capability).
+
+This patch adds a minimal compatibility stub inside an include guard so
+that RCCL can be compiled against ROCm 6.3 without modification to the
+CE collectives code path. The stub hipStreamBatchMemOp() returns
+hipSuccess unconditionally and is never called at runtime.
+
+Tested on: Ubuntu 22.04, ROCm 6.3, 3x AMD RX 5700 XT (gfx1010)
+Result: 3-GPU AllReduce PASS with librccl.so compiled for gfx1010
+
+---
+ src/include/rocmwrap.h | 34 +++++++++++++++++++++++++++++++++-
+ 1 file changed, 33 insertions(+), 1 deletion(-)
+
+diff --git a/src/include/rocmwrap.h b/src/include/rocmwrap.h
+index 326f3cf..80b1d64 100644
+--- a/src/include/rocmwrap.h
++++ b/src/include/rocmwrap.h
+@@ -97,4 +97,36 @@ inline ncclResult_t ncclCudaDriverVersion(int* driver) {
+   return ncclSuccess;
+ }
+
+-#endif
++
++// ROCm <6.4 compatibility stub for hipStreamBatchMemOpParams
++// hipStreamBatchMemOp was added in ROCm 6.4; CE collectives are not
++// available on gfx1010 (no NVLink), so this stub is never actually called.
++#ifndef RCCL_HIP_STREAM_BATCH_MEM_OP_COMPAT
++#define RCCL_HIP_STREAM_BATCH_MEM_OP_COMPAT
++struct hipStreamBatchMemOpWaitValueParams_st {
++  unsigned int operation;
++  hipDeviceptr_t address;
++  union { unsigned int value; unsigned long long value64; };
++  unsigned int flags;
++  hipDeviceptr_t alias;
++};
++struct hipStreamBatchMemOpWriteValueParams_st {
++  unsigned int operation;
++  hipDeviceptr_t address;
++  union { unsigned int value; unsigned long long value64; };
++  unsigned int flags;
++  hipDeviceptr_t alias;
++};
++union hipStreamBatchMemOpParams {
++  unsigned int operation;
++  hipStreamBatchMemOpWaitValueParams_st  waitValue;
++  hipStreamBatchMemOpWriteValueParams_st writeValue;
++};
++#define CU_STREAM_WAIT_VALUE_EQ          0x1
++#define CU_STREAM_WRITE_VALUE_DEFAULT    0x0
++static inline hipError_t hipStreamBatchMemOp(hipStream_t, unsigned int, hipStreamBatchMemOpParams*, unsigned int) {
++  return hipSuccess; // stub: CE collectives not supported on gfx1010
++}
++#endif // RCCL_HIP_STREAM_BATCH_MEM_OP_COMPAT
++
++#endif // NCCL_ROCMWRAP_H_
