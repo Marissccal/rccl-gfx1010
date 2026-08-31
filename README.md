@@ -167,6 +167,29 @@ hipv4-amdgcn-amd-amdhsa--gfx1010
 
 ---
 
+## Beyond RCCL: running LLMs on gfx1010 (layer-split)
+
+The RCCL patch above unlocks **tensor parallelism** (`--split-mode row`, AllReduce every token).
+It works, but on consumer RDNA1 it's a research-grade path — slow, and dependent on CPU-direct
+PCIe topology. For day-to-day LLM inference the reliable engine is **layer-split** llama.cpp,
+which does *not* use RCCL but hits a different gfx1010 wall: **no peer-to-peer copy**.
+
+Two sibling directories document that path (added after bringing up Qwen3.8-27B, a thinking +
+tool-calling model, across all four cards):
+
+- **[`llama.cpp-gfx1010/`](./llama.cpp-gfx1010/)** — the two-line peer-copy fix
+  (`cudaMemcpyPeerAsync` → `hipMemcpyAsync(..., hipMemcpyDefault, ...)`), a durable
+  locate-and-apply procedure that survives `master` drift, a reproducible build script, and
+  notes on loading new architectures (qwen35 + MTP).
+- **[`rocm-6.3.0-pin/`](./rocm-6.3.0-pin/)** — why gfx1010 must stay on ROCm 6.3.0 and how to
+  pin the **entire** toolchain (compilers included, ~58 packages). A runtime-only hold lets the
+  dev packages escape to 6.4.0, which breaks gfx1010 — invisibly, until you next recompile.
+
+Measured on the 4-GPU box: dense 27B (Q4_K_M) ~10 tok/s, 30B-MoE (Qwen3-Coder) up to ~32 tok/s,
+both via layer-split.
+
+---
+
 ## Related Projects
 
 - [Efenstor/PyTorch-ROCm-gfx1010](https://github.com/Efenstor/PyTorch-ROCm-gfx1010) — PyTorch wheels with gfx1010 support (required for ExLlamaV2)
@@ -180,7 +203,7 @@ hipv4-amdgcn-amd-amdhsa--gfx1010
 
 This work originated from the need to run a self-hosted AI agent ([openclaw](https://github.com/openclaw)) without cloud API dependency. Starting from Claude Haiku (Anthropic API), then migrating to local Ollama on a single GPU, and progressively scaling to a 3-GPU setup — the missing piece was always multi-GPU collective communications for consumer AMD hardware.
 
-Full story: [Medium article (EN)](https://medium.com/@hernanabeldano) | [Artículo en español](https://medium.com/@hernanabeldano)
+Full story: [Medium article (EN)](https://medium.com/p/d14d3de1625a) | [Artículo en español](https://medium.com/@hernanabeldano)
 
 ---
 
